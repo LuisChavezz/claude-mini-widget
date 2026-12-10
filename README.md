@@ -59,6 +59,10 @@ Si ya tienes hooks en esos eventos, agrega estas entradas a la lista en vez de r
 - **Sesiones:** cada hook escribe un archivo pequeño en `~/.claude/mini-widget/sessions/`. El título se lee del historial de la sesión. Las sesiones sin actividad en 12 h se descartan.
 - **Estado local:** posición de la ventana y último uso consultado en `~/.claude/mini-widget/`.
 
+## Licencia
+
+Código bajo licencia [MIT](LICENSE).
+
 ## Créditos
 
-- Fuente [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1), incluida en `src/fonts/` con su licencia.
+- Fuente [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1), incluida en `src/fonts/` con su licencia. La licencia MIT no aplica a las fuentes.
