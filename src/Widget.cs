@@ -699,9 +699,12 @@ namespace ClaudeMiniWidget
                 int ls = S(20);
                 DrawBadge(g, pad, y, ls);
                 titleX += ls + S(8);
-                g.DrawString("Uso de Claude", fTitle, bText, titleX, y);
+                // Titulo y "hace X" centrados verticalmente con la insignia.
+                var vLeft = new StringFormat { LineAlignment = StringAlignment.Center };
+                var vRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+                g.DrawString("Uso de Claude", fTitle, bText, new RectangleF(titleX, y, w, ls), vLeft);
                 if (Usage != null)
-                    g.DrawString(Ui.Ago(Usage.FetchedAt), fSmall, bMuted, new RectangleF(pad, y + S(3), w, S(20)), right);
+                    g.DrawString(Ui.Ago(Usage.FetchedAt), fSmall, bMuted, new RectangleF(pad, y, w, ls), vRight);
                 y += S(30);
 
                 // Barras
