@@ -103,8 +103,8 @@ namespace ClaudeMiniWidget
                         else state = prev ?? "idle";
                         break;
                     case "Stop":
-                        // En la app de escritorio, un turno que termina con una pregunta para el
-                        // usuario (wrap_up con "ask" o "blocked") se muestra en amarillo: esperando.
+                        // En la app de escritorio, un turno que termina bloqueado esperando al
+                        // usuario (wrap_up con "blocked":true) se muestra en amarillo: esperando.
                         state = TurnAsksUser(transcript) ? "waiting" : "done";
                         break;
                     default: return;
@@ -124,8 +124,8 @@ namespace ClaudeMiniWidget
             catch { }
         }
 
-        // Revisa el ultimo turno del historial: si su wrap_up deja una pregunta ("ask")
-        // o marca la sesion como bloqueada ("blocked":true), el turno espera al usuario.
+        // Revisa el ultimo turno del historial: si su wrap_up marca la sesion como
+        // bloqueada ("blocked":true), el turno espera al usuario.
         public static bool TurnAsksUser(string path)
         {
             if (string.IsNullOrEmpty(path)) return false;
@@ -145,9 +145,10 @@ namespace ClaudeMiniWidget
                     for (int i = lines.Length - 1; i >= 0; i--)
                     {
                         string l = lines[i];
+                        // Solo "blocked":true pone la sesion en amarillo en la app; una pregunta
+                        // opcional ("ask") sin bloqueo se muestra como terminada.
                         if (l.IndexOf("\"name\":\"mcp__ccd_turn__wrap_up\"", StringComparison.Ordinal) >= 0)
-                            return l.IndexOf("\"ask\":", StringComparison.Ordinal) >= 0
-                                || l.IndexOf("\"blocked\":true", StringComparison.Ordinal) >= 0;
+                            return l.IndexOf("\"blocked\":true", StringComparison.Ordinal) >= 0;
                         if (l.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0
                             && l.IndexOf("tool_result", StringComparison.Ordinal) < 0
                             && l.IndexOf("\"isMeta\":true", StringComparison.Ordinal) < 0)
