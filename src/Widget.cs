@@ -367,6 +367,8 @@ namespace ClaudeMiniWidget
                     s.File = f;
                     s.Transcript = J.Str(d, "transcript");
                     s.Title = Titles.Get(s.Transcript);
+                    if ((s.State == "working" || s.State == "waiting") && Titles.IsInterrupted(s.Transcript))
+                        s.State = "done";
                     DateTimeOffset t;
                     s.Updated = DateTimeOffset.TryParse(J.Str(d, "updated") ?? "", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out t)
                         ? t.LocalDateTime : File.GetLastWriteTime(f);
@@ -463,7 +465,15 @@ namespace ClaudeMiniWidget
     // Se lee solo lo que se agrego desde la ultima vez, asi que el costo es minimo.
     static class Titles
     {
-        class Entry { public long Offset; public string Title; }
+        class Entry { public long Offset; public string Title; public bool Interrupted; }
+
+        // Detener una sesion no dispara el hook Stop, pero deja "[Request interrupted by user]"
+        // en el historial. Si eso es lo ultimo que paso, la sesion ya no esta trabajando.
+        public static bool IsInterrupted(string path)
+        {
+            Entry e;
+            return !string.IsNullOrEmpty(path) && Cache.TryGetValue(path, out e) && e.Interrupted;
+        }
 
         static readonly Dictionary<string, Entry> Cache = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         static readonly Regex Rx = new Regex("\"customTitle\":\"((?:[^\"\\\\]|\\\\.)*)\"");
@@ -497,6 +507,14 @@ namespace ClaudeMiniWidget
                     string text = Encoding.UTF8.GetString(buf, 0, lastNl + 1);
                     foreach (var line in text.Split('\n'))
                     {
+                        if (line.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0)
+                        {
+                            if (line.IndexOf("[Request interrupted by user", StringComparison.Ordinal) >= 0) e.Interrupted = true;
+                            else if (line.IndexOf("tool_result", StringComparison.Ordinal) < 0
+                                     && line.IndexOf("\"isMeta\":true", StringComparison.Ordinal) < 0) e.Interrupted = false;
+                        }
+                        else if (line.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) >= 0) e.Interrupted = false;
+
                         if (line.IndexOf("\"custom-title\"", StringComparison.Ordinal) < 0) continue;
                         var m = Rx.Match(line);
                         if (!m.Success) continue;
@@ -1190,7 +1208,8 @@ namespace ClaudeMiniWidget
                 Console.WriteLine("error: " + (r.Error ?? "-"));
                 if (r.FiveHour != null) Console.WriteLine("5h: " + r.FiveHour.Pct + " reset " + r.FiveHour.ResetsAt);
                 if (r.Week != null) Console.WriteLine("semana: " + r.Week.Pct + " reset " + r.Week.ResetsAt);
-                Console.WriteLine("sesiones: " + Data.LoadSessions().Count);
+                foreach (var s in Data.LoadSessions())
+                    Console.WriteLine("sesion: " + s.State + " | " + s.Name);
                 return;
             }
 
