@@ -135,7 +135,7 @@ namespace ClaudeMiniWidget
 
     class Sess
     {
-        public string Id, Cwd, State, Transcript, Title;
+        public string Id, Cwd, State, Transcript, Title, File;
         public DateTime Updated;
 
         // Titulo de la sesion si ya lo tiene; si no, la carpeta.
@@ -321,6 +321,7 @@ namespace ClaudeMiniWidget
                     s.Id = J.Str(d, "id");
                     s.Cwd = J.Str(d, "cwd");
                     s.State = J.Str(d, "state") ?? "idle";
+                    s.File = f;
                     s.Transcript = J.Str(d, "transcript");
                     s.Title = Titles.Get(s.Transcript);
                     DateTimeOffset t;
@@ -652,7 +653,39 @@ namespace ClaudeMiniWidget
         public UsageResult Usage;
         public List<Sess> Sessions = new List<Sess>();
         public bool StartVisible = true;
+        public Action SessionsChanged;   // la bandeja recarga la lista
+        RectangleF cleanRect = RectangleF.Empty;
+        bool cleanHover;
         float k = 1f;
+
+        // Quita de la lista las sesiones inactivas (borra solo su archivo de estado;
+        // si la sesion vuelve a tener actividad, el hook la registra de nuevo).
+        void CleanIdle()
+        {
+            foreach (var s in Sessions.Where(x => x.State == "idle"))
+                try { if (s.File != null) File.Delete(s.File); } catch { }
+            cleanHover = false;
+            Cursor = Cursors.Default;
+            if (SessionsChanged != null) SessionsChanged();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool over = cleanRect.Contains(e.Location);
+            if (over != cleanHover)
+            {
+                cleanHover = over;
+                Cursor = over ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (cleanHover) { cleanHover = false; Cursor = Cursors.Default; Invalidate(); }
+        }
 
         public InfoPanel()
         {
@@ -723,6 +756,11 @@ namespace ClaudeMiniWidget
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && cleanRect.Contains(e.Location))
+            {
+                CleanIdle();
+                return;
+            }
             if (e.Button == MouseButtons.Left)
             {
                 ReleaseCapture();
@@ -824,6 +862,20 @@ namespace ClaudeMiniWidget
                 // Cantidad junto a la etiqueta.
                 float lblW = g.MeasureString("Sesiones activas", fBold, PointF.Empty, StringFormat.GenericTypographic).Width;
                 g.DrawString(Sessions.Count.ToString(), fBody, bMuted, pad + lblW + S(8), y);
+
+                // Enlace "Limpiar": solo si hay sesiones inactivas.
+                cleanRect = RectangleF.Empty;
+                if (Sessions.Any(s => s.State == "idle"))
+                {
+                    const string link = "Limpiar";
+                    using (var fLink = new Font(fSmall, cleanHover ? FontStyle.Underline : FontStyle.Regular))
+                    using (var bLink = new SolidBrush(cleanHover ? Ui.Text : Ui.Blue))
+                    {
+                        var sz = g.MeasureString(link, fLink);
+                        cleanRect = new RectangleF(pad + w - sz.Width, y + S(1), sz.Width, S(20));
+                        g.DrawString(link, fLink, bLink, cleanRect.X, cleanRect.Y);
+                    }
+                }
                 y += S(26);
 
                 if (Sessions.Count == 0)
@@ -927,6 +979,7 @@ namespace ClaudeMiniWidget
             menu.Items.Add("Salir", null, delegate { ExitThread(); });
             tray.ContextMenuStrip = menu;
             panel.ContextMenuStrip = menu;
+            panel.SessionsChanged = ReloadSessions;
             tray.Text = "Claude: cargando...";
             SetIcon(null);
             tray.Visible = true;
