@@ -50,6 +50,8 @@ namespace ClaudeMiniWidget
     {
         public static void Run(string evt)
         {
+            // Las llamadas de renovacion del propio widget no son sesiones del usuario.
+            if (Environment.GetEnvironmentVariable("CLAUDE_MINI_WIDGET_SKIP") == "1") return;
             try
             {
                 string input;
@@ -209,8 +211,22 @@ namespace ClaudeMiniWidget
             catch { return null; }
         }
 
+        // Consulta el uso; si el token del CLI caduco o fue rechazado, lo renueva y reintenta una vez.
         public static UsageResult FetchUsage()
         {
+            bool authProblem;
+            var r = FetchOnce(out authProblem);
+            if (authProblem)
+            {
+                if (Refresher.TryRefresh()) r = FetchOnce(out authProblem);
+                if (authProblem) r.Error = Refresher.LastError ?? "Token vencido: ejecuta claude en una terminal";
+            }
+            return r;
+        }
+
+        static UsageResult FetchOnce(out bool authProblem)
+        {
+            authProblem = false;
             var r = new UsageResult();
             r.FetchedAt = DateTime.Now;
             try
@@ -225,7 +241,8 @@ namespace ClaudeMiniWidget
                 long ms;
                 if (exp != null && long.TryParse(exp, out ms) && DateTimeOffset.FromUnixTimeMilliseconds(ms) < DateTimeOffset.UtcNow)
                 {
-                    r.Error = "Token vencido: abre Claude Code para renovarlo";
+                    authProblem = true;
+                    r.Error = "Token vencido";
                     return r;
                 }
 
@@ -249,7 +266,7 @@ namespace ClaudeMiniWidget
                 var hr = ex.Response as HttpWebResponse;
                 int code = hr != null ? (int)hr.StatusCode : 0;
                 if (code == 429) { r.Error = "Demasiadas consultas; reintento en 5 min"; r.RateLimited = true; }
-                else if (code == 401 || code == 403) r.Error = "Token rechazado: abre Claude Code";
+                else if (code == 401 || code == 403) { authProblem = true; r.Error = "Token rechazado"; }
                 else r.Error = "Sin conexión con Anthropic";
             }
             catch (Exception ex)
@@ -314,6 +331,86 @@ namespace ClaudeMiniWidget
                 catch { }
             }
             return list.OrderBy(s => Rank(s.State)).ThenByDescending(s => s.Updated).ToList();
+        }
+    }
+
+    // ---------- Renovacion del token ----------
+    // La app de escritorio autentica sus sesiones por su cuenta y no renueva ~/.claude/.credentials.json.
+    // Una llamada minima del CLI (Haiku, sin herramientas, sin guardar sesion, sin ajustes de usuario
+    // y por tanto sin hooks) obliga a Claude Code a renovar el token y reescribir ese archivo.
+    static class Refresher
+    {
+        static DateTime lastTry = DateTime.MinValue;
+        public static string LastError;
+
+        public static bool TryRefresh()
+        {
+            // Como mucho un intento cada 10 min, para no gastar uso si algo falla.
+            if ((DateTime.Now - lastTry).TotalMinutes < 10) return false;
+            lastTry = DateTime.Now;
+            LastError = null;
+
+            string cli = FindCli();
+            if (cli == null) { LastError = "Token vencido y no encontré el CLI de Claude Code"; return false; }
+            try
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "claude-mini-widget-refresh");
+                Directory.CreateDirectory(dir);
+                var psi = new System.Diagnostics.ProcessStartInfo(cli,
+                    "-p ok --model haiku --no-session-persistence --tools \"\" --strict-mcp-config --setting-sources local");
+                psi.WorkingDirectory = dir;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                // Sin variables de una sesion anfitriona: debe usar su propio inicio de sesion.
+                foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().ToList())
+                    if (k.StartsWith("claude", StringComparison.OrdinalIgnoreCase) || k.StartsWith("anthropic", StringComparison.OrdinalIgnoreCase))
+                        psi.EnvironmentVariables.Remove(k);
+                psi.EnvironmentVariables["CLAUDE_MINI_WIDGET_SKIP"] = "1";
+
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    p.StandardOutput.ReadToEndAsync();
+                    p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } LastError = "Token vencido: la renovación tardó demasiado"; return false; }
+                }
+                if (!TokenValid()) { LastError = "Token vencido: no se pudo renovar; ejecuta claude en una terminal"; return false; }
+                return true;
+            }
+            catch { LastError = "Token vencido: no se pudo ejecutar el CLI de Claude Code"; return false; }
+        }
+
+        static bool TokenValid()
+        {
+            try
+            {
+                var cred = J.Parse(File.ReadAllText(Paths.CredFile));
+                object oo;
+                var oauth = cred.TryGetValue("claudeAiOauth", out oo) ? oo as Dictionary<string, object> : null;
+                long ms;
+                return long.TryParse(J.Str(oauth, "expiresAt") ?? "", out ms)
+                    && DateTimeOffset.FromUnixTimeMilliseconds(ms) > DateTimeOffset.UtcNow;
+            }
+            catch { return false; }
+        }
+
+        static string FindCli()
+        {
+            var candidates = new List<string>
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "claude.cmd"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe"),
+            };
+            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            {
+                if (dir.Trim().Length == 0) continue;
+                candidates.Add(Path.Combine(dir.Trim(), "claude.exe"));
+                candidates.Add(Path.Combine(dir.Trim(), "claude.cmd"));
+            }
+            foreach (var c in candidates)
+                try { if (File.Exists(c)) return c; } catch { }
+            return null;
         }
     }
 
@@ -1006,6 +1103,15 @@ namespace ClaudeMiniWidget
                 // Diagnostico: guarda el icono para un porcentaje dado.
                 double p = double.Parse(args[1], CultureInfo.InvariantCulture);
                 using (var ic = TrayApp.MakeIcon(p)) using (var b = ic.ToBitmap()) b.Save(args[2]);
+                return;
+            }
+
+            if (args.Length >= 1 && args[0] == "refresh")
+            {
+                // Diagnostico: ejecuta la renovacion del token y muestra el resultado.
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                bool ok = Refresher.TryRefresh();
+                Console.WriteLine("ok=" + ok + " ms=" + sw.ElapsedMilliseconds + " error=" + (Refresher.LastError ?? "-"));
                 return;
             }
 
