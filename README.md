@@ -42,6 +42,7 @@ La lista de sesiones se alimenta de hooks. Agrégalos a `~/.claude/settings.json
 {
   "hooks": {
     "SessionStart":     [{ "hooks": [{ "type": "command", "command": "\"C:/ruta/ClaudeMiniWidget.exe\" hook SessionStart", "timeout": 5 }] }],
+    "PreToolUse":       [{ "matcher": "AskUserQuestion|ExitPlanMode", "hooks": [{ "type": "command", "command": "\"C:/ruta/ClaudeMiniWidget.exe\" hook PreToolUse", "timeout": 5 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"C:/ruta/ClaudeMiniWidget.exe\" hook UserPromptSubmit", "timeout": 5 }] }],
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "\"C:/ruta/ClaudeMiniWidget.exe\" hook PostToolUse", "timeout": 5 }] }],
     "Notification":     [{ "hooks": [{ "type": "command", "command": "\"C:/ruta/ClaudeMiniWidget.exe\" hook Notification", "timeout": 5 }] }],

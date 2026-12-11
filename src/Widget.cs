@@ -90,15 +90,23 @@ namespace ClaudeMiniWidget
                 switch (evt)
                 {
                     case "SessionStart": state = "idle"; break;
-                    case "UserPromptSubmit":
                     case "PreToolUse":
+                        // Preguntas al usuario y salida del modo plan dejan la sesion esperando respuesta.
+                        string tool = J.Str(d, "tool_name") ?? "";
+                        state = tool == "AskUserQuestion" || tool == "ExitPlanMode" ? "waiting" : "working";
+                        break;
+                    case "UserPromptSubmit":
                     case "PostToolUse": state = "working"; break;
                     case "Notification":
                         string msg = J.Str(d, "message") ?? "";
                         if (msg.IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0 || prev == "working") state = "waiting";
                         else state = prev ?? "idle";
                         break;
-                    case "Stop": state = "done"; break;
+                    case "Stop":
+                        // En la app de escritorio, un turno que termina con una pregunta para el
+                        // usuario (wrap_up con "ask" o "blocked") se muestra en amarillo: esperando.
+                        state = TurnAsksUser(transcript) ? "waiting" : "done";
+                        break;
                     default: return;
                 }
 
@@ -114,6 +122,41 @@ namespace ClaudeMiniWidget
                 File.Delete(tmp);
             }
             catch { }
+        }
+
+        // Revisa el ultimo turno del historial: si su wrap_up deja una pregunta ("ask")
+        // o marca la sesion como bloqueada ("blocked":true), el turno espera al usuario.
+        public static bool TurnAsksUser(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            try
+            {
+                string full = path.Length >= 248 && !path.StartsWith(@"\\?\") ? @"\\?\" + path : path;
+                using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    const int tail = 512 * 1024;
+                    long start = Math.Max(0, fs.Length - tail);
+                    fs.Seek(start, SeekOrigin.Begin);
+                    var buf = new byte[fs.Length - start];
+                    int read = 0, n;
+                    while (read < buf.Length && (n = fs.Read(buf, read, buf.Length - read)) > 0) read += n;
+                    var lines = Encoding.UTF8.GetString(buf, 0, read).Split('\n');
+                    // De atras hacia adelante, hasta el mensaje del usuario que abrio el turno.
+                    for (int i = lines.Length - 1; i >= 0; i--)
+                    {
+                        string l = lines[i];
+                        if (l.IndexOf("\"name\":\"mcp__ccd_turn__wrap_up\"", StringComparison.Ordinal) >= 0)
+                            return l.IndexOf("\"ask\":", StringComparison.Ordinal) >= 0
+                                || l.IndexOf("\"blocked\":true", StringComparison.Ordinal) >= 0;
+                        if (l.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0
+                            && l.IndexOf("tool_result", StringComparison.Ordinal) < 0
+                            && l.IndexOf("\"isMeta\":true", StringComparison.Ordinal) < 0)
+                            return false;
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
     }
 
@@ -1156,6 +1199,13 @@ namespace ClaudeMiniWidget
                 // Diagnostico: guarda el icono para un porcentaje dado.
                 double p = double.Parse(args[1], CultureInfo.InvariantCulture);
                 using (var ic = TrayApp.MakeIcon(p)) using (var b = ic.ToBitmap()) b.Save(args[2]);
+                return;
+            }
+
+            if (args.Length >= 2 && args[0] == "asks")
+            {
+                // Diagnostico: indica si el ultimo turno de un historial espera al usuario.
+                Console.WriteLine(Hook.TurnAsksUser(args[1]));
                 return;
             }
 
